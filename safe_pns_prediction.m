@@ -1,21 +1,13 @@
 % Load the saved waveform
 load('epi_gradient_waveform.mat');  % gives gwf, rf, dt generated
 
-% Load a hardware model (can use example)
-hw = safe_example_hw_peripheral(); % built-in hw
-
-% Run SAFE prediction
-% pns = safe_gwf_to_pns(gwf, rf, dt, hw, 1); % predicts the pns of gwf 
-
-% Plot results
-% safe_plot(pns, dt); % plots the predicted pns
+% Load a hardware model 
+% hw = safe_example_hw_peripheral();
+% hw = safe_hardware_IMPULSE(); 
+% hw = safe_hardware_CimaX();
+hw = safe_hardware_W60SC72(); 
 
 % -------------------------------------
-
-% Assume you already have: gwf [N x 3], dt (s), and hw = safe_example_hw_peripheral();
-% If you only have Gx and Gy, set Gz = zeros(N,1):
-% gwf = [Gx(:), Gy(:), zeros(size(Gx(:)))];
-
 [comp, out] = safe_pns_components(gwf, dt, hw);
 
 t_ms  = (0:size(gwf,1)-1) * dt * 1e3;
@@ -26,15 +18,15 @@ figure('Color','w');
 subplot(2,1,1); hold on; grid on;
 % Distinct colors for each filter path
 if isfield(comp,'x')
-    plot(t_ms, comp.x.s1, 'Color',[0.85 0.33 0.10], 'LineWidth', 1.8, 'DisplayName','X-\tau_1'); % orange
-    plot(t_ms, comp.x.s2, 'Color',[0.93 0.69 0.13], 'LineWidth', 1.8, 'DisplayName','X-\tau_2'); % yellow
-    plot(t_ms, comp.x.s3, 'Color',[0.49 0.18 0.56], 'LineWidth', 1.8, 'DisplayName','X-\tau_3'); % purple
+   plot(t_ms, comp.x.s1, 'Color',[0.85 0.33 0.10], 'LineWidth', 1.8, 'DisplayName','X-\tau_1'); % orange
+   plot(t_ms, comp.x.s2, 'Color',[0.93 0.69 0.13], 'LineWidth', 1.8, 'DisplayName','X-\tau_2'); % yellow
+   plot(t_ms, comp.x.s3, 'Color',[0.49 0.18 0.56], 'LineWidth', 1.8, 'DisplayName','X-\tau_3'); % purple
 end
 % (Uncomment if you also have Y and Z)
 % if isfield(comp,'y')
-%     plot(t_ms, comp.y.s1, 'Color',[0 0.45 0.74], 'LineWidth', 1.8, 'DisplayName','Y-\tau_1');   % blue
-%     plot(t_ms, comp.y.s2, 'Color',[0.47 0.67 0.19], 'LineWidth', 1.8, 'DisplayName','Y-\tau_2'); % green
-%     plot(t_ms, comp.y.s3, 'Color',[0.30 0.75 0.93], 'LineWidth', 1.8, 'DisplayName','Y-\tau_3'); % cyan
+%      plot(t_ms, comp.y.s1, 'Color',[0 0.45 0.74], 'LineWidth', 1.8, 'DisplayName','Y-\tau_1');   % blue
+%      plot(t_ms, comp.y.s2, 'Color',[0.47 0.67 0.19], 'LineWidth', 1.8, 'DisplayName','Y-\tau_2'); % green
+%      plot(t_ms, comp.y.s3, 'Color',[0.30 0.75 0.93], 'LineWidth', 1.8, 'DisplayName','Y-\tau_3'); % cyan
 % end
 % if isfield(comp,'z')
 %     plot(t_ms, comp.z.s1, 'b-' , 'DisplayName','Z-\tau_1');

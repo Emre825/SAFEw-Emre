@@ -2,15 +2,15 @@
 gmax = 0.2;                 % T/m
 dt   = 10e-6;                % s
 N_trapezoids = 8;            % readout lines
-plateau_time = 1e-3;         % s (flat-top)
+plateau_time = 0.5e-3;         % s (flat-top)
 smax_sym = 120;              % T/m/s -> defines the symmetric ESP
 
 % search box (slew bounds): s_up in [s_lo, smax_sym], s_down in [smax_sym, s_hi]
 s_lo = 20;                  % T/m/s  (lower bound for up-ramp)
-s_hi = 220;                  % T/m/s  (upper bound for down-ramp)
+s_hi = 200;                  % T/m/s  (upper bound for down-ramp)
 
 % SAFE hardware model
-hw = safe_example_hw_peripheral();
+hw = safe_hardware_CimaX();
 
 %% Derived symmetric timings and ESP
 Tr_sym   = gmax / smax_sym;                  % single-ramp time at smax_sym

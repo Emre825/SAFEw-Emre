@@ -1,8 +1,4 @@
-function hw = safe_example_hw()
-% function hw = safe_example_hw()
-%
-% SAFE model parameters for EXAMPLE scanner hardware (not a real scanner).
-% See comments for units.
+function hw = safe_example_hw_peripheral()
 
 hw.name          = 'MP_GPA_EXAMPLE_PNS';
 hw.model         = 'Peripheral';

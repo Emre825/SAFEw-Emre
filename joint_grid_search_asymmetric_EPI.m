@@ -1,17 +1,19 @@
 %% JOINT GRID-SEARCH: two-slope ramps for EPI Gx (optimize ramp-up & ramp-down together)
 
 % ----------------- User params -----------------
-gmax = 0.01;                 % T/m
-dt   = 10e-6;                 % s
-Nlob = 8;                     % number of readout lobes
-Tplat = 1e-3;                 % s plateau per lobe
-s_up_1   = 123.8;               % T/m/s  (up-ramp slew)
-s_down_1 = 190.1;               % T/m/s  (down-ramp slew)
+gmax = 0.1;               % T/m
+dt   = 10e-6;                % s
+Nlob = 8;                    % number of readout lobes
+Tplat = 1e-3;                % s plateau per lobe
+s_up_1   = 123;            % T/m/s  (up-ramp slew)
+s_down_1 = 162.4;            % T/m/s  (down-ramp slew)
 Tr_up_base   = gmax / s_up_1;     % s
 Tr_down_base = gmax / s_down_1;   % s
 
-% Grid around mid-point (e.g., 5x5): offsets -grid_span..+grid_span samples
-grid_span = 2;                                     % ±2 samples
+smax_limit = 250;            % T/m/s  upper bound for any ramp segment slew
+
+% Grid around mid-point: offsets -grid_span..+grid_span samples
+grid_span = 5;
 n_up_samp   = max(2, round(Tr_up_base/dt));
 n_down_samp = max(2, round(Tr_down_base/dt));
 dg_up   = gmax / n_up_samp;                        % grad step per sample on ramp-up
@@ -21,18 +23,18 @@ g_off_up   = (-grid_span:grid_span) * dg_up;
 g_off_down = (-grid_span:grid_span) * dg_down;
 
 % SAFE hardware
-hw = safe_example_hw_peripheral();
+hw = safe_hardware_W60SC72();
 
 % ----------------- Helper closures -----------------
-% Build one lobe with chosen two-slope ramps (up & down breakpoints)
-%   up:   (t1u,g1u) on 0->gmax over Tr_up;   down: (t1d,g1d) on gmax->0 over Tr_down
-% Uses linear segments per part; concatenates Nlob lobes alternating signs.
 build_train = @(t1u,g1u,Tr_up,t1d,g1d,Tr_down) ...
     build_epi_train_two_slope(gmax, dt, Tplat, Nlob, t1u,g1u,Tr_up, t1d,g1d,Tr_down);
 
-% Evaluate SAFE PNS (returns max-norm %)
 eval_pns = @(Gx) max( sqrt(sum( safe_gwf_to_pns( [Gx(:) zeros(numel(Gx),2)], ...
                                                  zeros(numel(Gx),1), dt, hw, 1 ).^2, 2)) );
+
+% check candidate against Smax after snapping to sample grid
+is_valid_two_slope = @(t1u,g1u,Tr_up,t1d,g1d,Tr_down) ...
+    local_check_smax(gmax, dt, t1u,g1u,Tr_up, t1d,g1d,Tr_down, smax_limit);
 
 % ----------------- JOINT grid-search (ramp-up & ramp-down together) -----------------
 bestP = inf;  best_t1u = NaN; best_g1u = NaN; best_t1d = NaN; best_g1d = NaN;
@@ -54,6 +56,11 @@ for itU = 1:numel(t_off)
         t1d = min( max(t1d, dt), Tr_down_base - dt );
         g1d = min( max(g1d, 0),  gmax );
 
+        % enforce Smax on both segments of up and down ramps
+        if ~is_valid_two_slope(t1u,g1u,Tr_up_base, t1d,g1d,Tr_down_base)
+            continue
+        end
+
         % build and score
         Gx = build_train(t1u,g1u,Tr_up_base, t1d,g1d,Tr_down_base);
         P  = eval_pns(Gx);
@@ -70,8 +77,25 @@ end
 fprintf('Best joint: up(t1=%.3f ms, g1=%.3f mT/m), down(t1=%.3f ms, g1=%.3f mT/m), PNS=%.0f%%\n', ...
         1e3*best_t1u, 1e3*best_g1u, 1e3*best_t1d, 1e3*best_g1d, bestP);
 
-% ----------------- Build final waveform with optimal joint breakpoints -----------------
-Gx_final = build_train(best_t1u,best_g1u,Tr_up_base, best_t1d,best_g1d,Tr_down_base);
+% ----------------- Nonlinear refinement with fminsearch (Smax-constrained via penalty) ------------
+x0 = [best_t1u, best_g1u, best_t1d, best_g1d];
+
+% Objective with same builder + Smax penalty
+obj = @(x) pns_obj_gridbuilder_smax(x, gmax, dt, Tplat, Nlob, Tr_up_base, Tr_down_base, hw, smax_limit);
+
+opts = optimset('Display','iter','TolX',1e-6,'TolFun',1e-6,'MaxFunEvals',40000,'MaxIter',2000);
+[xopt,fval] = fminsearch(obj, x0, opts);
+
+t1u_opt = xopt(1);  g1u_opt = xopt(2);
+t1d_opt = xopt(3);  g1d_opt = xopt(4);
+
+% Build final waveform with SAME builder
+Gx_final = build_train(t1u_opt,g1u_opt,Tr_up_base, t1d_opt,g1d_opt,Tr_down_base);
+
+Pfinal = max( sqrt(sum( safe_gwf_to_pns([Gx_final(:) zeros(numel(Gx_final),2)], ...
+                                 zeros(numel(Gx_final),1), dt, hw, 1 ).^2, 2)) );
+fprintf('Refined: up(t1=%.3f ms, g1=%.3f mT/m), down(t1=%.3f ms, g1=%.3f mT/m), PNS=%.0f%%\n', ...
+        1e3*t1u_opt, 1e3*g1u_opt, 1e3*t1d_opt, 1e3*g1d_opt, Pfinal);
 
 % Time & slew
 t    = (0:numel(Gx_final)-1)*dt;    
@@ -80,17 +104,18 @@ Sx   = diff(Gx_final)/dt;
 tS   = t(1:end-1)+dt/2;  
 tS_ms = tS*1e3;
 
-% ----------------- Plots (Gx, Sx, and PNS) -----------------
+% ----------------- Plots -----------------
 figure('Color','w');
 
-subplot(3,1,1);
+subplot(4,1,1);
 plot(t_ms, Gx_final, 'b', 'LineWidth', 1.3); hold on; grid on
 yline( gmax, '--k','g_{max}'); yline(-gmax,'--k');
 xlabel('Time (ms)'); ylabel('G_x (T/m)');
-title('EPI G_x with two-slope asymmetric ramps (joint-optimized)');
+title('EPI G_x with two-slope asymmetric ramps (grid + fminsearch, S_{max}-capped)');
 
-subplot(3,1,2);
+subplot(4,1,2);
 plot(tS_ms, Sx, 'r', 'LineWidth', 1.3); hold on; grid on
+yline( smax_limit, '--k','S_{max}'); yline(-smax_limit,'--k');
 xlabel('Time (ms)'); ylabel('S_x (T/m/s)');
 title('Slew rate of final G_x');
 
@@ -98,7 +123,7 @@ pns = safe_gwf_to_pns([Gx_final(:) zeros(numel(Gx_final),2)], zeros(numel(Gx_fin
 t_pns_ms = (0:size(pns,1)-1) * dt * 1e3;
 pns_norm = sqrt(sum(pns.^2,2));
 
-subplot(3,1,3); hold on; grid on
+subplot(4,1,3); hold on; grid on
 plot(t_pns_ms, pns(:,1), 'Color',[0.85 0.33 0.10],'LineWidth',1.5,'DisplayName','X');
 plot(t_pns_ms, pns(:,2), 'Color',[0 0.45 0.74],   'LineWidth',1.5,'DisplayName','Y');
 plot(t_pns_ms, pns(:,3), 'Color',[0.47 0.67 0.19],'LineWidth',1.5,'DisplayName','Z');
@@ -140,4 +165,53 @@ function Gx = build_epi_train_two_slope(gmax, dt, Tplat, Nlob, t1u,g1u,Tr_up, t1
         lob = (-1)^k * lobe;                  % start negative
         if isempty(Gx), Gx = lob; else, Gx = [Gx, lob(2:end)]; end
     end
+end
+
+function ok = local_check_smax(gmax, dt, t1u,g1u,Tr_up, t1d,g1d,Tr_down, smax_limit)
+    % snap to sample grid exactly as builder does
+    n1u = max(1, round(t1u/dt));        n2u = max(1, round((Tr_up   - t1u)/dt));
+    n1d = max(1, round(t1d/dt));        n2d = max(1, round((Tr_down - t1d)/dt));
+    tu1 = n1u*dt;                        tu2 = n2u*dt;
+    td1 = n1d*dt;                        td2 = n2d*dt;
+
+    % segment slopes (magnitudes)
+    su1 = abs(g1u/tu1);
+    su2 = abs((gmax - g1u)/tu2);
+    sd1 = abs((gmax - g1d)/td1);
+    sd2 = abs(g1d/td2);
+
+    ok = all([su1 su2 sd1 sd2] <= smax_limit + 1e-12);
+end
+
+function P = pns_obj_gridbuilder_smax(x, gmax, dt, Tplat, Nlob, Tr_up_base, Tr_down_base, hw, smax_limit)
+    % Clamp like the grid-search
+    t1u = min( max(x(1), dt),            Tr_up_base  - dt );
+    g1u = min( max(x(2), 0),             gmax );
+    t1d = min( max(x(3), dt),            Tr_down_base - dt );
+    g1d = min( max(x(4), 0),             gmax );
+
+    % Smax check; penalize violations
+    % Recompute snapped durations for exact slopes
+    n1u = max(1, round(t1u/dt));  n2u = max(1, round((Tr_up_base   - t1u)/dt));
+    n1d = max(1, round(t1d/dt));  n2d = max(1, round((Tr_down_base - t1d)/dt));
+    tu1 = n1u*dt;  tu2 = n2u*dt;  td1 = n1d*dt;  td2 = n2d*dt;
+
+    su1 = abs(g1u/tu1);
+    su2 = abs((gmax - g1u)/tu2);
+    sd1 = abs((gmax - g1d)/td1);
+    sd2 = abs(g1d/td2);
+    max_over = max([su1 su2 sd1 sd2] - smax_limit, 0);
+    penalty = 0;
+    if any(max_over > 0)
+        % smooth quadratic penalty; scale to dominate PNS objective when violated
+        penalty = 1e6 * (sum((max_over./smax_limit).^2) + 1);
+    end
+
+    % Same builder as grid-search
+    Gx = build_epi_train_two_slope(gmax, dt, Tplat, Nlob, t1u,g1u,Tr_up_base, t1d,g1d,Tr_down_base);
+
+    % SAFE PNS max-norm + penalty
+    pns = safe_gwf_to_pns([Gx(:) zeros(numel(Gx),2)], zeros(numel(Gx),1), dt, hw, 1);
+    Pns = max( sqrt(sum(pns.^2,2)) );
+    P = Pns + penalty;
 end
